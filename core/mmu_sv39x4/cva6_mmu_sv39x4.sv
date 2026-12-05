@@ -483,8 +483,11 @@ module cva6_mmu_sv39x4
     (ld_st_priv_lvl_i == riscv::PRIV_LVL_U && !dtlb_pte_q.u));
     d_g_st_access_err = en_ld_st_g_translation_i && !dtlb_gpte_q.u;
     // Zicfiss Shadow Stack Memory Protection: a store that is not a shadow-stack instruction may not write
-    // a shadow-stack page (xwr = 010, only cached by the PTW while shadow-stack pages are enabled)
-    dtlb_ss_access_err = en_ld_st_translation_i && !dtlb_pte_q.r && dtlb_pte_q.w && !dtlb_pte_q.x && !instr_is_ss_q;
+    // a shadow-stack page (xwr = 010, only cached by the PTW while shadow-stack pages are enabled), and a
+    // shadow-stack instruction may only access a shadow-stack page (a read-only page gives a page fault)
+    dtlb_ss_access_err = en_ld_st_translation_i &&
+                         ((!dtlb_pte_q.r && dtlb_pte_q.w && !dtlb_pte_q.x) ? !instr_is_ss_q :
+                          (instr_is_ss_q && !(dtlb_pte_q.r && !dtlb_pte_q.w && !dtlb_pte_q.x)));
     // translation is enabled and no misaligned exception occurred
     if ((en_ld_st_translation_i || en_ld_st_g_translation_i) && !misaligned_ex_q.valid) begin
       lsu_valid_o = 1'b0;

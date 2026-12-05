@@ -164,9 +164,12 @@ module cva6_ptw_sv39x4
   assign u_bit_fault = (ld_st_priv_lvl_i == riscv::PRIV_LVL_S && (ld_st_v_i ? !vs_sum_i : !sum_i) && pte.u) ||
                        (ld_st_priv_lvl_i == riscv::PRIV_LVL_U && !pte.u);
   // Shadow Stack Memory Protection: store/AMO access fault for a store that is not a shadow-stack instruction
-  // to an SS page
+  // to an SS page, and for a shadow-stack instruction to a page that is neither an SS page nor read-only
+  // (xwr = 001, which gives a store/AMO page fault instead)
   logic ss_access_err;
-  assign ss_access_err = !is_instr_ptw_q && lsu_is_store_i && ss_page && !instr_is_ss_i;
+  assign ss_access_err = !is_instr_ptw_q && (ptw_stage_q == S_STAGE) &&
+                         ((ss_page && lsu_is_store_i && !instr_is_ss_i) ||
+                          (instr_is_ss_i && !ss_page && !(pte.r && !pte.w && !pte.x)));
   // directly output the correct physical address
   assign req_port_o.address_index = ptw_pptr_q[DCACHE_INDEX_WIDTH-1:0];
   assign req_port_o.address_tag   = ptw_pptr_q[DCACHE_INDEX_WIDTH+DCACHE_TAG_WIDTH-1:DCACHE_INDEX_WIDTH];
@@ -400,9 +403,7 @@ module cva6_ptw_sv39x4
           // Invalid PTE
           // -------------
           // If pte.v = 0, or if pte.r = 0 and pte.w = 1 (unless it is an SS page), stop and raise a page-fault exception.
-          if (!pte.v || (!pte.r && pte.w && !ss_page) || (instr_is_ss_i && pte.r && !pte.w && !pte.x) || (|pte.reserved)) state_d = PROPAGATE_ERROR;
-          // if shadow stack access and the accessed page is not SS (r = 0, w = 1, x = 1) or read-only (r = 1, w = 0, x = 0) raise access-fault exception
-          else if ((instr_is_ss_i && !(!pte.r && pte.w && !pte.x)) || (instr_is_ss_i && !(pte.r && !pte.w && !pte.x))) state_d = PROPAGATE_ACCESS_ERROR;
+          if (!pte.v || (!pte.r && pte.w && !ss_page) || (|pte.reserved)) state_d = PROPAGATE_ERROR;
           // -----------
           // Valid PTE
           // -----------
