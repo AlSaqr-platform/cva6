@@ -309,6 +309,8 @@ module csr_regfile
   logic [3:0] index;
 
   elp_t elp_d, elp_q;
+  // xLPE of the privilege mode an xRET returns to
+  logic ret_lpe;
 
   localparam riscv::xlen_t IsaCode = (riscv::XLEN'(CVA6Cfg.RVA) <<  0)                // A - Atomic Instructions extension
   | (riscv::XLEN'(CVA6Cfg.RVB) << 1)  // C - Bitmanip extension
@@ -2268,15 +2270,26 @@ module csr_regfile
       if (CVA6Cfg.RVS) begin
         unique case (priv_lvl_q)
           riscv::PRIV_LVL_M: lpe_o = mseccfg_q.mlpe;
-          riscv::PRIV_LVL_S: lpe_o = menv_lpe_q;
+          riscv::PRIV_LVL_S: lpe_o = (CVA6Cfg.RVH && v_q) ? henv_lpe_q : menv_lpe_q;
           riscv::PRIV_LVL_U: lpe_o = senv_lpe_q;
           default: lpe_o = 'b0;
+        endcase
+        unique case (priv_lvl_d)
+          riscv::PRIV_LVL_M: ret_lpe = mseccfg_q.mlpe;
+          riscv::PRIV_LVL_S: ret_lpe = (CVA6Cfg.RVH && v_d) ? henv_lpe_q : menv_lpe_q;
+          riscv::PRIV_LVL_U: ret_lpe = senv_lpe_q;
+          default: ret_lpe = 'b0;
         endcase
       end else begin
         unique case (priv_lvl_q)
           riscv::PRIV_LVL_M: lpe_o = mseccfg_q.mlpe;
           riscv::PRIV_LVL_U: lpe_o = menv_lpe_q;
           default: lpe_o = 'b0;
+        endcase
+        unique case (priv_lvl_d)
+          riscv::PRIV_LVL_M: ret_lpe = mseccfg_q.mlpe;
+          riscv::PRIV_LVL_U: ret_lpe = menv_lpe_q;
+          default: ret_lpe = 'b0;
         endcase
       end
 
@@ -2286,11 +2299,12 @@ module csr_regfile
       if (ex_i.valid) begin
         elp_d = NO_LPAD_EXPECTED;
       end
+      // xRET to mode y: ELP = xPELP if yLPE = 1, else NO_LP_EXPECTED
       if (mret) begin
-        elp_d = elp_t'(mstatus_q.mpelp);
+        elp_d = ret_lpe ? elp_t'(mstatus_q.mpelp) : NO_LPAD_EXPECTED;
       end
       if (CVA6Cfg.RVS && sret) begin
-        elp_d = elp_t'(mstatus_d.spelp);
+        elp_d = ret_lpe ? elp_t'(mstatus_d.spelp) : NO_LPAD_EXPECTED;
       end
 
       // Assign xPELP flags.
@@ -2318,6 +2332,7 @@ module csr_regfile
       end
     end else begin
       lpe_o = 'b0;
+      ret_lpe = 1'b0;
       elp_d = NO_LPAD_EXPECTED;
     end
 
