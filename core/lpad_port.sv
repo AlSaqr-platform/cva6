@@ -62,6 +62,8 @@ module lpad_port
           if (~is_sbe_lpad || is_sbe_lplmismatch) begin
             sbe_o.ex.cause = LPAD_EXCEPTION_CAUSE;
             sbe_o.ex.tval = LPAD_EXCEPTION_TVAL;
+            // no transformed instruction for a software-check exception (the decoder fills tinst for loads/stores)
+            sbe_o.ex.tinst = '0;
             sbe_o.ex.valid = 'b1;
             bypass_o = 'b1;
           end

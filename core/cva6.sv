@@ -912,7 +912,9 @@ module cva6
       .rvfi_lsu_ctrl_o         (rvfi_lsu_ctrl),
       .rvfi_mem_paddr_o        (rvfi_mem_paddr),
       // CFI
-      .xsse_i                  (xsse)
+      .xsse_i                  (xsse),
+      .menv_sse_i              (menv_sse),                       // from CSR
+      .henv_sse_i              (henv_sse)                        // from CSR
   );
 
 

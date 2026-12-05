@@ -134,7 +134,10 @@ module load_store_unit
     // RVFI inforamtion - RVFI
     output lsu_ctrl_t                   rvfi_lsu_ctrl_o,
     // RVFI information - RVFI
-    output            [riscv::PLEN-1:0] rvfi_mem_paddr_o
+    output            [riscv::PLEN-1:0] rvfi_mem_paddr_o,
+    // menvcfg.SSE and henvcfg.SSE: shadow-stack PTEs - CSR_REGFILE
+    input  logic                        menv_sse_i,
+    input  logic                        henv_sse_i
 );
   // data is misaligned
   logic                           data_misaligned;
