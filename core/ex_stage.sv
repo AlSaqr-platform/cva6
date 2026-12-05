@@ -220,7 +220,10 @@ module ex_stage
     // Information dedicated to RVFI - RVFI
     output                         [  riscv::PLEN-1:0]                  rvfi_mem_paddr_o,
     // Shadow Stack Enabled state
-    input logic                                                         xsse_i
+    input logic                                                         xsse_i,
+    // menvcfg.SSE and henvcfg.SSE: shadow-stack PTEs - CSR_REGFILE
+    input logic                                                         menv_sse_i,
+    input logic                                                         henv_sse_i
 );
 
   // -------------------------
@@ -476,7 +479,9 @@ module ex_stage
       .pmpcfg_i,
       .pmpaddr_i,
       .rvfi_lsu_ctrl_o,
-      .rvfi_mem_paddr_o
+      .rvfi_mem_paddr_o,
+      .menv_sse_i,
+      .henv_sse_i
   );
 
   if (CVA6Cfg.CvxifEn) begin : gen_cvxif

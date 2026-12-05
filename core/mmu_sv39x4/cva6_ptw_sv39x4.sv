@@ -83,8 +83,13 @@ module cva6_ptw_sv39x4
     input logic [15:0][riscv::PLEN-3:0] pmpaddr_i,
     output logic [riscv::GPLEN-1:0] bad_gpaddr_o,
     // Zicfiss
-    input logic instr_is_ss_i
-
+    input logic instr_is_ss_i,
+    input logic menv_sse_i,
+    input logic henv_sse_i,
+    // U-bit check of the leaf PTE (the MMU repeats it on the DTLB hit)
+    input riscv::priv_lvl_t ld_st_priv_lvl_i,
+    input logic sum_i,
+    input logic vs_sum_i
 );
 
   // input registers
@@ -147,6 +152,21 @@ module cva6_ptw_sv39x4
 
   assign ptw_active_o = (state_q != IDLE);
   assign walking_instr_o = is_instr_ptw_q;
+
+  // Zicfiss: a leaf PTE with xwr = 010 is a shadow-stack (SS) page in single-stage and VS-stage page tables
+  // when menvcfg.SSE (and, for VS-stage tables, henvcfg.SSE) is 1; otherwise the encoding stays reserved
+  logic ss_page;
+  assign ss_page = CVA6Cfg.ZiCfiSSEn && (ptw_stage_q == S_STAGE) && !pte.r && pte.w && !pte.x &&
+                   menv_sse_i && (!(is_instr_ptw_q ? v_i : ld_st_v_i) || henv_sse_i);
+  // page fault of the U-bit check (step 6 of the translation process), which comes before the
+  // shadow-stack access faults (step 7)
+  logic u_bit_fault;
+  assign u_bit_fault = (ld_st_priv_lvl_i == riscv::PRIV_LVL_S && (ld_st_v_i ? !vs_sum_i : !sum_i) && pte.u) ||
+                       (ld_st_priv_lvl_i == riscv::PRIV_LVL_U && !pte.u);
+  // Shadow Stack Memory Protection: store/AMO access fault for a store that is not a shadow-stack instruction
+  // to an SS page
+  logic ss_access_err;
+  assign ss_access_err = !is_instr_ptw_q && lsu_is_store_i && ss_page && !instr_is_ss_i;
   // directly output the correct physical address
   assign req_port_o.address_index = ptw_pptr_q[DCACHE_INDEX_WIDTH-1:0];
   assign req_port_o.address_tag   = ptw_pptr_q[DCACHE_INDEX_WIDTH+DCACHE_TAG_WIDTH-1:DCACHE_INDEX_WIDTH];
@@ -379,18 +399,18 @@ module cva6_ptw_sv39x4
           // -------------
           // Invalid PTE
           // -------------
-          // If pte.v = 0, or if pte.r = 0 and pte.w = 1, stop and raise a page-fault exception. if the instr is not ss
-          if (!pte.v || (!pte.r && pte.w && !instr_is_ss_i) || (instr_is_ss_i && pte.r && !pte.w && !pte.x) || (|pte.reserved)) state_d = PROPAGATE_ERROR;
+          // If pte.v = 0, or if pte.r = 0 and pte.w = 1 (unless it is an SS page), stop and raise a page-fault exception.
+          if (!pte.v || (!pte.r && pte.w && !ss_page) || (instr_is_ss_i && pte.r && !pte.w && !pte.x) || (|pte.reserved)) state_d = PROPAGATE_ERROR;
           // if shadow stack access and the accessed page is not SS (r = 0, w = 1, x = 1) or read-only (r = 1, w = 0, x = 0) raise access-fault exception
-          else if ((instr_is_ss_i && !(!pte.r && pte.w && !pte.x)) || (!instr_is_ss_i && !pte.r && pte.w && !pte.x) || (instr_is_ss_i && !(pte.r && !pte.w && !pte.x))) state_d = PROPAGATE_ACCESS_ERROR;
+          else if ((instr_is_ss_i && !(!pte.r && pte.w && !pte.x)) || (instr_is_ss_i && !(pte.r && !pte.w && !pte.x))) state_d = PROPAGATE_ACCESS_ERROR;
           // -----------
           // Valid PTE
           // -----------
           else begin
             state_d = IDLE;
             // it is a valid PTE
-            // if pte.r = 1 or pte.x = 1 it is a valid PTE
-            if (pte.r || pte.x) begin
+            // if pte.r = 1 or pte.x = 1 (or it is an SS page) it is a valid PTE
+            if (pte.r || pte.x || ss_page) begin
               case (ptw_stage_q)
                 S_STAGE: begin
                   if ((is_instr_ptw_q && enable_g_translation_i) || (!is_instr_ptw_q && en_ld_st_g_translation_i)) begin
@@ -440,7 +460,8 @@ module cva6_ptw_sv39x4
                 // If page is not readable (there are no write-only pages)
                 // we can directly raise an error. This doesn't put a useless
                 // entry into the TLB.
-                if (pte.a && ((pte.r && !hlvx_inst_i) || (pte.x && (mxr_i || hlvx_inst_i || (ptw_stage_q == S_STAGE && vmxr_i && ld_st_v_i))))) begin
+                // SS pages are readable by all loads
+                if (pte.a && (((pte.r || ss_page) && !hlvx_inst_i) || (pte.x && (mxr_i || hlvx_inst_i || (ptw_stage_q == S_STAGE && vmxr_i && ld_st_v_i))))) begin
                   if ((ptw_stage_q == G_FINAL_STAGE) || !en_ld_st_g_translation_i)
                     dtlb_update_o.valid = 1'b1;
                 end else begin
@@ -455,6 +476,13 @@ module cva6_ptw_sv39x4
                   state_d = PROPAGATE_ERROR;
                   ptw_stage_d = ptw_stage_q;
                 end
+              end
+              // Shadow Stack Memory Protection: access fault after the U-bit check, before the R/W/X and
+              // A/D checks; a misaligned superpage (below) still raises the page fault
+              if (ss_access_err && !u_bit_fault) begin
+                state_d             = PROPAGATE_ACCESS_ERROR;
+                ptw_stage_d         = ptw_stage_q;
+                dtlb_update_o.valid = 1'b0;
               end
               // check if the ppn is correctly aligned:
               // 6. If i > 0 and pa.ppn[i − 1 : 0] != 0, this is a misaligned superpage; stop and raise a page-fault

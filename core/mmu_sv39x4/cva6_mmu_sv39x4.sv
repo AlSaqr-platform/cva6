@@ -47,6 +47,8 @@ module cva6_mmu_sv39x4
     input riscv::xlen_t lsu_tinst_i,  // transformed instruction in
     input logic lsu_is_store_i,  // the translation is requested by a store
     input logic instr_is_ss_i, // the translation is requested by a shadow stack writeinstr
+    input logic menv_sse_i,  // menvcfg.SSE: xwr = 010 encodes a shadow-stack page in single-stage tables
+    input logic henv_sse_i,  // henvcfg.SSE: the same for VS-stage tables
     output logic csr_hs_ld_st_inst_o,  // hyp load store instruction
     // if we need to walk the page table we can't grant in the same cycle
     // Cycle 0
@@ -434,6 +436,8 @@ module cva6_mmu_sv39x4
   exception_t misaligned_ex_n, misaligned_ex_q;
   logic lsu_req_n, lsu_req_q;
   logic lsu_is_store_n, lsu_is_store_q;
+  logic instr_is_ss_n, instr_is_ss_q;
+  logic dtlb_ss_access_err;
   logic dtlb_hit_n, dtlb_hit_q;
   logic dtlb_is_2M_n, dtlb_is_2M_q;
   logic dtlb_is_1G_n, dtlb_is_1G_q;
@@ -458,6 +462,7 @@ module cva6_mmu_sv39x4
     dtlb_gpte_n = dtlb_g_content;
     dtlb_hit_n = dtlb_lu_hit;
     lsu_is_store_n = lsu_is_store_i;
+    instr_is_ss_n = instr_is_ss_i;
     dtlb_is_2M_n = dtlb_is_2M;
     dtlb_is_1G_n = dtlb_is_1G;
 
@@ -477,6 +482,9 @@ module cva6_mmu_sv39x4
                         ((ld_st_priv_lvl_i == riscv::PRIV_LVL_S && (ld_st_v_i ? !vs_sum_i : !sum_i ) && dtlb_pte_q.u) || // SUM is not set and we are trying to access a user page in supervisor mode
     (ld_st_priv_lvl_i == riscv::PRIV_LVL_U && !dtlb_pte_q.u));
     d_g_st_access_err = en_ld_st_g_translation_i && !dtlb_gpte_q.u;
+    // Zicfiss Shadow Stack Memory Protection: a store that is not a shadow-stack instruction may not write
+    // a shadow-stack page (xwr = 010, only cached by the PTW while shadow-stack pages are enabled)
+    dtlb_ss_access_err = en_ld_st_translation_i && !dtlb_pte_q.r && dtlb_pte_q.w && !dtlb_pte_q.x && !instr_is_ss_q;
     // translation is enabled and no misaligned exception occurred
     if ((en_ld_st_translation_i || en_ld_st_g_translation_i) && !misaligned_ex_q.valid) begin
       lsu_valid_o = 1'b0;
@@ -507,9 +515,19 @@ module cva6_mmu_sv39x4
 
         // this is a store
         if (lsu_is_store_q) begin
-          // check if the page is write-able and we are not violating privileges
-          // also check if the dirty flag is set
-          if(en_ld_st_g_translation_i && (!dtlb_gpte_q.w || d_g_st_access_err || !dtlb_gpte_q.d)) begin
+          // shadow-stack violations raise a store/AMO access fault (after the U-bit check)
+          if (dtlb_ss_access_err && !daccess_err) begin
+            lsu_exception_o = {
+              riscv::ST_ACCESS_FAULT,
+              {{riscv::XLEN - riscv::VLEN{lsu_vaddr_q[riscv::VLEN-1]}}, lsu_vaddr_q},
+              {riscv::GPLEN{1'b0}},
+              lsu_tinst_q,
+              ld_st_v_i,
+              1'b1
+            };
+            // check if the page is write-able and we are not violating privileges
+            // also check if the dirty flag is set
+          end else if(en_ld_st_g_translation_i && (!dtlb_gpte_q.w || d_g_st_access_err || !dtlb_gpte_q.d)) begin
             lsu_exception_o = {
               riscv::STORE_GUEST_PAGE_FAULT,
               {{riscv::XLEN - riscv::VLEN{lsu_vaddr_q[riscv::VLEN-1]}}, lsu_vaddr_q},
@@ -630,9 +648,9 @@ module cva6_mmu_sv39x4
         if (ptw_access_exception) begin
           // an error makes the translation valid
           lsu_valid_o = 1'b1;
-          // the page table walker can only throw page faults
+          // access faults of the page table walk (PMP, shadow-stack pages) follow the original access type
           lsu_exception_o = {
-            riscv::LD_ACCESS_FAULT,
+            lsu_is_store_q ? riscv::ST_ACCESS_FAULT : riscv::LD_ACCESS_FAULT,
             {{riscv::XLEN - riscv::VLEN{lsu_vaddr_q[riscv::VLEN-1]}}, update_vaddr},
             {riscv::GPLEN{1'b0}},
             lsu_tinst_q,
@@ -696,6 +714,7 @@ module cva6_mmu_sv39x4
       dtlb_gpte_q     <= '0;
       dtlb_hit_q      <= '0;
       lsu_is_store_q  <= '0;
+      instr_is_ss_q   <= '0;
       dtlb_is_2M_q    <= '0;
       dtlb_is_1G_q    <= '0;
     end else begin
@@ -709,6 +728,7 @@ module cva6_mmu_sv39x4
       dtlb_gpte_q     <= dtlb_gpte_n;
       dtlb_hit_q      <= dtlb_hit_n;
       lsu_is_store_q  <= lsu_is_store_n;
+      instr_is_ss_q   <= instr_is_ss_n;
       dtlb_is_2M_q    <= dtlb_is_2M_n;
       dtlb_is_1G_q    <= dtlb_is_1G_n;
     end

@@ -111,6 +111,8 @@ module store_unit
   assign hlvx_inst_o     = CVA6Cfg.RVH ? lsu_ctrl_i.hlvx_inst : 1'b0;
   assign tinst_o         = CVA6Cfg.RVH ? lsu_ctrl_i.tinst : '0;  // transformed instruction
   assign trans_id_o      = trans_id_q;  // transaction id from previous cycle
+  // qualifies every translation request of this store (also the ones that hit in the DTLB)
+  assign instr_is_ss_o   = is_ss(lsu_ctrl_i.operation);
 
   always_comb begin : store_control
     translation_req_o      = 1'b0;
@@ -118,7 +120,6 @@ module store_unit
     st_valid               = 1'b0;
     st_valid_without_flush = 1'b0;
     pop_st_o               = 1'b0;
-    instr_is_ss_o          = '0;
     ex_o                   = ex_i;
     trans_id_n             = lsu_ctrl_i.trans_id;
     state_d                = state_q;
@@ -189,7 +190,6 @@ module store_unit
         // it wasn't full
         if (state_q == WAIT_TRANSLATION && ariane_pkg::MMU_PRESENT) begin
           translation_req_o = 1'b1;
-          instr_is_ss_o = is_ss(lsu_ctrl_i.operation);
 
           if (dtlb_hit_i) begin
             state_d = IDLE;
