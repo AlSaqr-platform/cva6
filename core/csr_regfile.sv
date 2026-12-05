@@ -1347,10 +1347,10 @@ module csr_regfile
              if (CVA6Cfg.ZiCfiLPEn) begin
                 fiom_d = csr_wdata[0];
                 senv_lpe_d = csr_wdata[2];
-                senv_sse_d = csr_wdata[3];
+                senv_sse_d = csr_wdata[3] & menv_sse_q;
              end else begin
                 fiom_d = csr_wdata[0];
-                senv_sse_d = csr_wdata[3];
+                senv_sse_d = csr_wdata[3] & menv_sse_q;
              end
           end else if (CVA6Cfg.ZiCfiLPEn) begin
              fiom_d = csr_wdata[0];
@@ -1476,10 +1476,10 @@ module csr_regfile
              if (CVA6Cfg.ZiCfiLPEn) begin
                 fiom_d = csr_wdata[0];
                 henv_lpe_d = csr_wdata[2];
-                henv_sse_d = csr_wdata[3];
+                henv_sse_d = csr_wdata[3] & menv_sse_q;
              end else begin
                 fiom_d = csr_wdata[0];
-                henv_sse_d = csr_wdata[3];
+                henv_sse_d = csr_wdata[3] & menv_sse_q;
              end
           end else if (CVA6Cfg.ZiCfiLPEn) begin
              fiom_d = csr_wdata[0];
@@ -1616,9 +1616,19 @@ module csr_regfile
                 fiom_d = csr_wdata[0];
                 menv_lpe_d = csr_wdata[2];
                 menv_sse_d = csr_wdata[3];
+                // henvcfg.SSE and senvcfg.SSE are read-only zero while menvcfg.SSE = 0
+                if (!csr_wdata[3]) begin
+                  henv_sse_d = 1'b0;
+                  senv_sse_d = 1'b0;
+                end
              end else begin
                 fiom_d = csr_wdata[0];
                 menv_sse_d = csr_wdata[3];
+                // henvcfg.SSE and senvcfg.SSE are read-only zero while menvcfg.SSE = 0
+                if (!csr_wdata[3]) begin
+                  henv_sse_d = 1'b0;
+                  senv_sse_d = 1'b0;
+                end
              end
           end else if (CVA6Cfg.ZiCfiLPEn) begin
              fiom_d = csr_wdata[0];
