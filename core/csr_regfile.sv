@@ -2328,17 +2328,12 @@ module csr_regfile
           mstatus_d.spelp = elp_i;
         end
       end
+      // xRET: xPELP = NO_LP_EXPECTED, whatever the new privilege mode
       if (mret) begin
-        if (priv_lvl_d == riscv::PRIV_LVL_M) begin
-          mstatus_d.mpelp = NO_LPAD_EXPECTED;
-        end else if (CVA6Cfg.RVS && priv_lvl_d == riscv::PRIV_LVL_S) begin
-          mstatus_d.spelp = NO_LPAD_EXPECTED;
-        end
+        mstatus_d.mpelp = NO_LPAD_EXPECTED;
       end
       if (CVA6Cfg.RVS && sret) begin
-        if (priv_lvl_d == riscv::PRIV_LVL_S) begin
-          mstatus_d.spelp = NO_LPAD_EXPECTED;
-        end
+        mstatus_d.spelp = NO_LPAD_EXPECTED;
       end
     end else begin
       lpe_o = 'b0;
