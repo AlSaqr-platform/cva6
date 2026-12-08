@@ -239,6 +239,8 @@ module csr_regfile
   logic mtvec_rst_load_q;  // used to determine whether we came out of reset
   
   riscv::xlen_t ssp_q, ssp_d;
+  // ssp bits 1:0 are read-only zero, and bit 2 as well when UXLEN and SXLEN are never 32
+  localparam riscv::xlen_t SSP_WMASK = riscv::IS_XLEN32 ? ~riscv::xlen_t'(3) : ~riscv::xlen_t'(7);
   riscv::xlen_t dpc_q, dpc_d;
   riscv::xlen_t dscratch0_q, dscratch0_d;
   riscv::xlen_t dscratch1_q, dscratch1_d;
@@ -1121,8 +1123,8 @@ module csr_regfile
             else if (CVA6Cfg.RVH) begin
               if (priv_lvl_o == riscv::PRIV_LVL_S && henv_sse_q == 1'b0) virtual_update_access_exception = 1'b1;
               else if (priv_lvl_o == riscv::PRIV_LVL_U && (henv_sse_q == 1'b0 || senv_sse_q == 1'b0)) virtual_update_access_exception = 1'b1;
-                   else ssp_d = csr_wdata;
-            end else ssp_d = csr_wdata;
+                   else ssp_d = csr_wdata & SSP_WMASK;
+            end else ssp_d = csr_wdata & SSP_WMASK;
           end
         end
         riscv::CSR_SS_TESTMODE: begin 
