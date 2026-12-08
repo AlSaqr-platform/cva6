@@ -566,10 +566,11 @@ module csr_regfile
         riscv::CSR_SENVCFG:
         if (CVA6Cfg.RVS) begin
           if(CVA6Cfg.ZiCfiSSEn) begin
+            // senvcfg.SSE is read-only zero while V=1 and henvcfg.SSE = 0
             if(CVA6Cfg.ZiCfiLPEn) begin
-               csr_rdata = '0 | {senv_sse_q, senv_lpe_q, {1'b0}, fiom_q};
+               csr_rdata = '0 | {senv_sse_q & (!v_q || henv_sse_q), senv_lpe_q, {1'b0}, fiom_q};
             end else
-               csr_rdata = '0 | {senv_sse_q, {2'b00}, fiom_q};
+               csr_rdata = '0 | {senv_sse_q & (!v_q || henv_sse_q), {2'b00}, fiom_q};
           end else if(CVA6Cfg.ZiCfiLPEn) begin
             csr_rdata = '0 | {senv_lpe_q, {1'b0}, fiom_q};
           end else begin
@@ -1344,13 +1345,14 @@ module csr_regfile
         riscv::CSR_SENVCFG:
         if (CVA6Cfg.RVU) begin
           if (CVA6Cfg.ZiCfiSSEn) begin
+             // senvcfg.SSE is read-only zero while V=1 and henvcfg.SSE = 0: keep the stored value
              if (CVA6Cfg.ZiCfiLPEn) begin
                 fiom_d = csr_wdata[0];
                 senv_lpe_d = csr_wdata[2];
-                senv_sse_d = csr_wdata[3] & menv_sse_q;
+                if (!v_q || henv_sse_q) senv_sse_d = csr_wdata[3] & menv_sse_q;
              end else begin
                 fiom_d = csr_wdata[0];
-                senv_sse_d = csr_wdata[3] & menv_sse_q;
+                if (!v_q || henv_sse_q) senv_sse_d = csr_wdata[3] & menv_sse_q;
              end
           end else if (CVA6Cfg.ZiCfiLPEn) begin
              fiom_d = csr_wdata[0];
