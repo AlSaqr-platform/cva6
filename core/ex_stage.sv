@@ -622,7 +622,15 @@ module ex_stage
   always_comb begin : mux_ld_sspopchk_ex
     load_exception_o = ld_ex;
     if (CVA6Cfg.ZiCfiSSEn) begin
-      if(ssv_loaded && xsse_i)
+      if(ssv_loaded && xsse_i && ld_ex.valid) begin
+        // a fault of the SSPOPCHK load wins over the pop check and is reported as a store/AMO fault
+        unique case (ld_ex.cause)
+          riscv::LD_ACCESS_FAULT:       load_exception_o.cause = riscv::ST_ACCESS_FAULT;
+          riscv::LOAD_PAGE_FAULT:       load_exception_o.cause = riscv::STORE_PAGE_FAULT;
+          riscv::LOAD_GUEST_PAGE_FAULT: load_exception_o.cause = riscv::STORE_GUEST_PAGE_FAULT;
+          default: ;
+        endcase
+      end else if(ssv_loaded && xsse_i)
         load_exception_o = sspopchk_ex;
       else 
         load_exception_o = ld_ex;
