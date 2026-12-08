@@ -108,12 +108,13 @@ module id_stage #(
     if(priv_lvl_i == riscv::PRIV_LVL_M && !ss_testmode_i) xsse_o = 1'b0;
     else if (priv_lvl_i == riscv::PRIV_LVL_M && ss_testmode_i) xsse_o = 1'b1; 
     else begin
-      if(priv_lvl_i == riscv::PRIV_LVL_S || priv_lvl_i == riscv::PRIV_LVL_HS)
+      if((priv_lvl_i == riscv::PRIV_LVL_S && !v_i) || priv_lvl_i == riscv::PRIV_LVL_HS)
         xsse_o = menv_sse_i;
       else if(CVA6Cfg.RVH && priv_lvl_i == riscv::PRIV_LVL_S && v_i)
         xsse_o = henv_sse_i;
+      // senvcfg.SSE is read-only zero while V=1 and henvcfg.SSE = 0
       else if(CVA6Cfg.RVH && priv_lvl_i == riscv::PRIV_LVL_U && v_i)
-        xsse_o = senv_sse_i;
+        xsse_o = henv_sse_i && senv_sse_i;
       else xsse_o = 1'b0;
     end
   end
