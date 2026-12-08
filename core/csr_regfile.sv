@@ -239,6 +239,8 @@ module csr_regfile
   logic mtvec_rst_load_q;  // used to determine whether we came out of reset
   
   riscv::xlen_t ssp_q, ssp_d;
+  // ssp bits 1:0 are read-only zero, and bit 2 as well when UXLEN and SXLEN are never 32
+  localparam riscv::xlen_t SSP_WMASK = riscv::IS_XLEN32 ? ~riscv::xlen_t'(3) : ~riscv::xlen_t'(7);
   riscv::xlen_t dpc_q, dpc_d;
   riscv::xlen_t dscratch0_q, dscratch0_d;
   riscv::xlen_t dscratch1_q, dscratch1_d;
@@ -309,6 +311,8 @@ module csr_regfile
   logic [3:0] index;
 
   elp_t elp_d, elp_q;
+  // xLPE of the privilege mode an xRET returns to
+  logic ret_lpe;
 
   localparam riscv::xlen_t IsaCode = (riscv::XLEN'(CVA6Cfg.RVA) <<  0)                // A - Atomic Instructions extension
   | (riscv::XLEN'(CVA6Cfg.RVB) << 1)  // C - Bitmanip extension
@@ -564,10 +568,11 @@ module csr_regfile
         riscv::CSR_SENVCFG:
         if (CVA6Cfg.RVS) begin
           if(CVA6Cfg.ZiCfiSSEn) begin
+            // senvcfg.SSE is read-only zero while V=1 and henvcfg.SSE = 0
             if(CVA6Cfg.ZiCfiLPEn) begin
-               csr_rdata = '0 | {senv_sse_q, senv_lpe_q, {1'b0}, fiom_q};
+               csr_rdata = '0 | {senv_sse_q & (!v_q || henv_sse_q), senv_lpe_q, {1'b0}, fiom_q};
             end else
-               csr_rdata = '0 | {senv_sse_q, {2'b00}, fiom_q};
+               csr_rdata = '0 | {senv_sse_q & (!v_q || henv_sse_q), {2'b00}, fiom_q};
           end else if(CVA6Cfg.ZiCfiLPEn) begin
             csr_rdata = '0 | {senv_lpe_q, {1'b0}, fiom_q};
           end else begin
@@ -1118,8 +1123,8 @@ module csr_regfile
             else if (CVA6Cfg.RVH) begin
               if (priv_lvl_o == riscv::PRIV_LVL_S && henv_sse_q == 1'b0) virtual_update_access_exception = 1'b1;
               else if (priv_lvl_o == riscv::PRIV_LVL_U && (henv_sse_q == 1'b0 || senv_sse_q == 1'b0)) virtual_update_access_exception = 1'b1;
-                   else ssp_d = csr_wdata;
-            end else ssp_d = csr_wdata;
+                   else ssp_d = csr_wdata & SSP_WMASK;
+            end else ssp_d = csr_wdata & SSP_WMASK;
           end
         end
         riscv::CSR_SS_TESTMODE: begin 
@@ -1342,13 +1347,14 @@ module csr_regfile
         riscv::CSR_SENVCFG:
         if (CVA6Cfg.RVU) begin
           if (CVA6Cfg.ZiCfiSSEn) begin
+             // senvcfg.SSE is read-only zero while V=1 and henvcfg.SSE = 0: keep the stored value
              if (CVA6Cfg.ZiCfiLPEn) begin
                 fiom_d = csr_wdata[0];
                 senv_lpe_d = csr_wdata[2];
-                senv_sse_d = csr_wdata[3];
+                if (!v_q || henv_sse_q) senv_sse_d = csr_wdata[3] & menv_sse_q;
              end else begin
                 fiom_d = csr_wdata[0];
-                senv_sse_d = csr_wdata[3];
+                if (!v_q || henv_sse_q) senv_sse_d = csr_wdata[3] & menv_sse_q;
              end
           end else if (CVA6Cfg.ZiCfiLPEn) begin
              fiom_d = csr_wdata[0];
@@ -1474,10 +1480,10 @@ module csr_regfile
              if (CVA6Cfg.ZiCfiLPEn) begin
                 fiom_d = csr_wdata[0];
                 henv_lpe_d = csr_wdata[2];
-                henv_sse_d = csr_wdata[3];
+                henv_sse_d = csr_wdata[3] & menv_sse_q;
              end else begin
                 fiom_d = csr_wdata[0];
-                henv_sse_d = csr_wdata[3];
+                henv_sse_d = csr_wdata[3] & menv_sse_q;
              end
           end else if (CVA6Cfg.ZiCfiLPEn) begin
              fiom_d = csr_wdata[0];
@@ -1614,9 +1620,19 @@ module csr_regfile
                 fiom_d = csr_wdata[0];
                 menv_lpe_d = csr_wdata[2];
                 menv_sse_d = csr_wdata[3];
+                // henvcfg.SSE and senvcfg.SSE are read-only zero while menvcfg.SSE = 0
+                if (!csr_wdata[3]) begin
+                  henv_sse_d = 1'b0;
+                  senv_sse_d = 1'b0;
+                end
              end else begin
                 fiom_d = csr_wdata[0];
                 menv_sse_d = csr_wdata[3];
+                // henvcfg.SSE and senvcfg.SSE are read-only zero while menvcfg.SSE = 0
+                if (!csr_wdata[3]) begin
+                  henv_sse_d = 1'b0;
+                  senv_sse_d = 1'b0;
+                end
              end
           end else if (CVA6Cfg.ZiCfiLPEn) begin
              fiom_d = csr_wdata[0];
@@ -2268,15 +2284,26 @@ module csr_regfile
       if (CVA6Cfg.RVS) begin
         unique case (priv_lvl_q)
           riscv::PRIV_LVL_M: lpe_o = mseccfg_q.mlpe;
-          riscv::PRIV_LVL_S: lpe_o = menv_lpe_q;
+          riscv::PRIV_LVL_S: lpe_o = (CVA6Cfg.RVH && v_q) ? henv_lpe_q : menv_lpe_q;
           riscv::PRIV_LVL_U: lpe_o = senv_lpe_q;
           default: lpe_o = 'b0;
+        endcase
+        unique case (priv_lvl_d)
+          riscv::PRIV_LVL_M: ret_lpe = mseccfg_q.mlpe;
+          riscv::PRIV_LVL_S: ret_lpe = (CVA6Cfg.RVH && v_d) ? henv_lpe_q : menv_lpe_q;
+          riscv::PRIV_LVL_U: ret_lpe = senv_lpe_q;
+          default: ret_lpe = 'b0;
         endcase
       end else begin
         unique case (priv_lvl_q)
           riscv::PRIV_LVL_M: lpe_o = mseccfg_q.mlpe;
           riscv::PRIV_LVL_U: lpe_o = menv_lpe_q;
           default: lpe_o = 'b0;
+        endcase
+        unique case (priv_lvl_d)
+          riscv::PRIV_LVL_M: ret_lpe = mseccfg_q.mlpe;
+          riscv::PRIV_LVL_U: ret_lpe = menv_lpe_q;
+          default: ret_lpe = 'b0;
         endcase
       end
 
@@ -2286,11 +2313,12 @@ module csr_regfile
       if (ex_i.valid) begin
         elp_d = NO_LPAD_EXPECTED;
       end
+      // xRET to mode y: ELP = xPELP if yLPE = 1, else NO_LP_EXPECTED
       if (mret) begin
-        elp_d = elp_t'(mstatus_q.mpelp);
+        elp_d = ret_lpe ? elp_t'(mstatus_q.mpelp) : NO_LPAD_EXPECTED;
       end
       if (CVA6Cfg.RVS && sret) begin
-        elp_d = elp_t'(mstatus_d.spelp);
+        elp_d = ret_lpe ? elp_t'(mstatus_d.spelp) : NO_LPAD_EXPECTED;
       end
 
       // Assign xPELP flags.
@@ -2304,20 +2332,16 @@ module csr_regfile
           mstatus_d.spelp = elp_i;
         end
       end
+      // xRET: xPELP = NO_LP_EXPECTED, whatever the new privilege mode
       if (mret) begin
-        if (priv_lvl_d == riscv::PRIV_LVL_M) begin
-          mstatus_d.mpelp = NO_LPAD_EXPECTED;
-        end else if (CVA6Cfg.RVS && priv_lvl_d == riscv::PRIV_LVL_S) begin
-          mstatus_d.spelp = NO_LPAD_EXPECTED;
-        end
+        mstatus_d.mpelp = NO_LPAD_EXPECTED;
       end
       if (CVA6Cfg.RVS && sret) begin
-        if (priv_lvl_d == riscv::PRIV_LVL_S) begin
-          mstatus_d.spelp = NO_LPAD_EXPECTED;
-        end
+        mstatus_d.spelp = NO_LPAD_EXPECTED;
       end
     end else begin
       lpe_o = 'b0;
+      ret_lpe = 1'b0;
       elp_d = NO_LPAD_EXPECTED;
     end
 

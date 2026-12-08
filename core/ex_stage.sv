@@ -220,7 +220,10 @@ module ex_stage
     // Information dedicated to RVFI - RVFI
     output                         [  riscv::PLEN-1:0]                  rvfi_mem_paddr_o,
     // Shadow Stack Enabled state
-    input logic                                                         xsse_i
+    input logic                                                         xsse_i,
+    // menvcfg.SSE and henvcfg.SSE: shadow-stack PTEs - CSR_REGFILE
+    input logic                                                         menv_sse_i,
+    input logic                                                         henv_sse_i
 );
 
   // -------------------------
@@ -476,7 +479,9 @@ module ex_stage
       .pmpcfg_i,
       .pmpaddr_i,
       .rvfi_lsu_ctrl_o,
-      .rvfi_mem_paddr_o
+      .rvfi_mem_paddr_o,
+      .menv_sse_i,
+      .henv_sse_i
   );
 
   if (CVA6Cfg.CvxifEn) begin : gen_cvxif
@@ -617,7 +622,15 @@ module ex_stage
   always_comb begin : mux_ld_sspopchk_ex
     load_exception_o = ld_ex;
     if (CVA6Cfg.ZiCfiSSEn) begin
-      if(ssv_loaded && xsse_i)
+      if(ssv_loaded && xsse_i && ld_ex.valid) begin
+        // a fault of the SSPOPCHK load wins over the pop check and is reported as a store/AMO fault
+        unique case (ld_ex.cause)
+          riscv::LD_ACCESS_FAULT:       load_exception_o.cause = riscv::ST_ACCESS_FAULT;
+          riscv::LOAD_PAGE_FAULT:       load_exception_o.cause = riscv::STORE_PAGE_FAULT;
+          riscv::LOAD_GUEST_PAGE_FAULT: load_exception_o.cause = riscv::STORE_GUEST_PAGE_FAULT;
+          default: ;
+        endcase
+      end else if(ssv_loaded && xsse_i)
         load_exception_o = sspopchk_ex;
       else 
         load_exception_o = ld_ex;
