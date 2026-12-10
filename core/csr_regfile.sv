@@ -1495,6 +1495,8 @@ module csr_regfile
           if (!CVA6Cfg.RVV) begin
             mstatus_d.vs = riscv::Off;
           end
+          mstatus_d.wpri5 = '0;
+          mstatus_d.wpri4 = '0;
           mstatus_d.wpri3 = 8'b0;
           mstatus_d.wpri1 = 1'b0;
           mstatus_d.wpri2 = 1'b0;
